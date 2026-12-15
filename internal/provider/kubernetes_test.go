@@ -1518,6 +1518,8 @@ func TestPodUnhealthy(t *testing.T) {
 	}
 
 	now := metav1.Now()
+	controller := true
+	owned := metav1.ObjectMeta{OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "scanner-6b9", Controller: &controller}}}
 	tests := []struct {
 		name string
 		pod  corev1.Pod
@@ -1531,6 +1533,21 @@ func TestPodUnhealthy(t *testing.T) {
 		{name: "config error", pod: waiting("CreateContainerConfigError"), want: true},
 		{name: "benign waiting (ContainerCreating)", pod: waiting("ContainerCreating"), want: false},
 		{name: "failed phase", pod: corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodFailed}}, want: true},
+		{
+			name: "evicted controller-owned pod ignored",
+			pod:  corev1.Pod{ObjectMeta: owned, Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"}},
+			want: false,
+		},
+		{
+			name: "evicted standalone pod flagged",
+			pod:  corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted"}},
+			want: true,
+		},
+		{
+			name: "failed controller-owned pod flagged",
+			pod:  corev1.Pod{ObjectMeta: owned, Status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Error"}},
+			want: true,
+		},
 		{
 			name: "running but container wedged",
 			pod: corev1.Pod{Status: corev1.PodStatus{

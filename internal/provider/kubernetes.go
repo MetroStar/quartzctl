@@ -1340,6 +1340,10 @@ func podUnhealthy(pod corev1.Pod) bool {
 		// Terminating pods are transient churn, not an install blocker.
 		return false
 	}
+	if pod.Status.Phase == corev1.PodFailed && pod.Status.Reason == "Evicted" && metav1.GetControllerOf(&pod) != nil {
+		// Evicted pods stay Failed until pod GC; their controller's replacement pod is assessed on its own.
+		return false
+	}
 	switch pod.Status.Phase {
 	case corev1.PodSucceeded, corev1.PodRunning:
 		// Running pods can still be unhealthy if a container is wedged waiting.
