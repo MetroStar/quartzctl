@@ -296,6 +296,11 @@ func initLog(tf TfExecLogger, cfg schema.QuartzConfig) {
 	// OpenTofu log isolated and the on-disk footprint small.
 	rotateExistingTofuLog(path)
 
+	if err := restrictTofuLog(path); err != nil {
+		log.Warn("Failed to restrict OpenTofu log permissions; OpenTofu logging disabled", "path", path, "err", err)
+		return
+	}
+
 	log.Info("Configuring OpenTofu log", "path", path, "level", level)
 	if err := tf.SetLogPath(path); err != nil {
 		log.Debug("Failed to set tofu log path", "err", err)
@@ -306,6 +311,20 @@ func initLog(tf TfExecLogger, cfg schema.QuartzConfig) {
 		log.Debug("Failed to set tofu log level", "err", err)
 		return
 	}
+}
+
+// restrictTofuLog pre-creates the OpenTofu log as owner-only. OpenTofu opens
+// its log in append mode with 0666 (before umask) and never changes the mode
+// of an existing file, and provider DEBUG output can include API payloads.
+func restrictTofuLog(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // #nosec G304 -- path derived from trusted config
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }
 
 // rotateExistingTofuLog compresses a pre-existing OpenTofu log file (gzip) to
@@ -326,7 +345,7 @@ func rotateExistingTofuLog(path string) {
 	defer src.Close() //nolint:errcheck
 
 	archivePath := fmt.Sprintf("%s.%d.gz", path, time.Now().Unix())
-	dst, err := os.OpenFile(archivePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0640) // #nosec G304
+	dst, err := os.OpenFile(archivePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // #nosec G304
 	if err != nil {
 		log.Debug("Failed to create rotated tofu log archive", "err", err)
 		return

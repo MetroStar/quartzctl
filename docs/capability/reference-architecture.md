@@ -129,6 +129,7 @@ Credentials are loaded from common environment variables (`GITHUB_TOKEN`, `IRONB
 | Prior stage output | `stage: { name: host, output: vpc.vpc_id }` |
 
 Sensitive variable names are redacted in debug logs when they look like tokens, passwords, secrets, private keys, credentials, or API keys.
+OpenTofu's own log (`log.tofu`) is not redacted, because provider DEBUG output can include API payloads. Quartz therefore creates that log, and any rotated `.gz` archive, as owner-only (`0600`), and leaves OpenTofu logging off if it can't.
 
 ## Health Checks
 

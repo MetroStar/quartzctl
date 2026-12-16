@@ -744,9 +744,56 @@ func TestInitLog(t *testing.T) {
 	tf.Version(context.Background(), true)
 
 	// Verify the log file path was created
-	_, err = os.Stat(filepath.Join(tmpDir, "tofu.log"))
-	assert.NoError(t, err, "OpenTofu log file should exist")
+	info, err := os.Stat(filepath.Join(tmpDir, "tofu.log"))
+	require.NoError(t, err, "OpenTofu log file should exist")
+	assert.Positive(t, info.Size(), "OpenTofu must write to the pre-created log")
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "OpenTofu debug logs can contain provider payloads")
+	}
 }
+
+func TestInitLogRestrictsExistingLogs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits")
+	}
+	tmpDir := t.TempDir()
+	path := filepath.Join(tmpDir, "tofu.log")
+	cfg := schema.QuartzConfig{
+		Name: "test",
+		Log:  log.LogOptionsConfig{Tofu: log.TofuLogConfig{Enabled: true, Path: path, Level: "DEBUG"}},
+	}
+	tf := &recordingTfLogger{}
+
+	require.NoError(t, os.WriteFile(path, []byte("previous run\n"), 0o644))
+	require.NoError(t, os.Chmod(path, 0o644))
+	initLog(tf, cfg)
+	archives, err := filepath.Glob(path + ".*.gz")
+	require.NoError(t, err)
+	require.Len(t, archives, 1)
+	for _, file := range []string{path, archives[0]} {
+		info, err := os.Stat(file)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), file)
+	}
+	assert.Equal(t, path, tf.path)
+
+	require.NoError(t, os.Truncate(path, 0))
+	require.NoError(t, os.Chmod(path, 0o644))
+	initLog(tf, cfg)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "empty logs are not rotated but must still be restricted")
+
+	blocked := &recordingTfLogger{}
+	cfg.Log.Tofu.Path = filepath.Join(tmpDir, "missing", "\x00", "tofu.log")
+	initLog(blocked, cfg)
+	assert.Empty(t, blocked.path, "logging must stay off when the log cannot be created owner-only")
+}
+
+type recordingTfLogger struct{ path, level string }
+
+func (r *recordingTfLogger) SetLogPath(path string) error { r.path = path; return nil }
+func (r *recordingTfLogger) SetLog(level string) error    { r.level = level; return nil }
 
 // newSimpleStageConfig creates a simple stage configuration for testing purposes.
 func newSimpleStageConfig() schema.StageConfig {
